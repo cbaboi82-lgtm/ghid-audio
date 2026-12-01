@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <header class="top">
@@ -58,6 +58,14 @@
           </button>
           <span id="progress" class="progress"></span>
         </div>
+        <details id="epMapWrap" class="map-wrap" hidden>
+          <summary>Hartă și direcții</summary>
+          <iframe id="epMapFrame" class="map-frame" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="Hartă obiectiv"></iframe>
+          <div class="map-actions">
+            <a id="btnGmaps" class="map-btn" target="_blank" rel="noopener">Deschide în Google Maps</a>
+            <a id="btnDirections" class="map-btn primary" target="_blank" rel="noopener">Indicații pe jos</a>
+          </div>
+        </details>
         <div id="epText" class="ep-text"></div>
         <button id="btnRedo" class="link" hidden>Scrie din nou (variantă nouă)</button>
         <details id="epSourcesWrap" class="sources">
@@ -201,7 +209,7 @@
           <input id="rate" type="range" min="0.7" max="1.4" step="0.05" value="1">
         </label>
       </div>
-      <p class="hint">Versiune: v7</p>
+      <p class="hint">Versiune: v8</p>
     </section>
   </main>
 
@@ -220,6 +228,6 @@
     </button>
   </nav>
 
-  <script type="module" src="app.js?v=7"></script>
+  <script type="module" src="app.js?v=8"></script>
 </body>
 </html>

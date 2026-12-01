@@ -1,7 +1,7 @@
 import { reverseGeocode, findCandidates, searchByName, gatherFacts, neighbourhoodFacts } from './lib/data.js';
 import { lightReport, compass, bearingDistance } from './lib/sun.js';
-import { generatePodcast as generateClaude, testKey as testClaudeKey, TEXT_MODELS as CLAUDE_MODELS } from './lib/claude.js';
-import { generatePodcast as generateGemini, testKey as testGeminiKey, TEXT_MODELS as GEMINI_TEXT_MODELS } from './lib/gemini.js?v=7';
+import { generatePodcast as generateClaude, testKey as testClaudeKey, TEXT_MODELS as CLAUDE_MODELS } from './lib/claude.js?v=8';
+import { generatePodcast as generateGemini, testKey as testGeminiKey, TEXT_MODELS as GEMINI_TEXT_MODELS } from './lib/gemini.js?v=8';
 import { Narrator } from './lib/tts.js';
 import { GEMINI_VOICES, GEMINI_MODELS, geminiErrorText } from './lib/gemini-tts.js';
 
@@ -125,10 +125,9 @@ function bindSettings() {
   });
 }
 
-const interestsText = () => {
-  const list = settings.interests || [...document.querySelectorAll('input[name=interest]:checked')].map((x) => x.value);
-  return list.map((x) => '- ' + x).join('\n') + (settings.notes ? `\nNote: ${settings.notes}` : '');
-};
+const selectedInterests = () => settings.interests || [...document.querySelectorAll('input[name=interest]:checked')].map((x) => x.value);
+const wantPhoto = () => selectedInterests().some((x) => /fotografie/i.test(x));
+const interestsText = () => selectedInterests().map((x) => '- ' + x).join('\n') + (settings.notes ? `\nNote: ${settings.notes}` : '');
 
 // ---------- voce ----------
 const narrator = new Narrator();
@@ -439,6 +438,34 @@ const episodeKey = (cand) => cand.area
   ? `area|${(ctx?.place?.quarter || ctx?.place?.district || ctx?.place?.city || cand.name).toLowerCase()}`
   : cand.qid || `${cand.name.toLowerCase()}|${cand.lat?.toFixed(3)},${cand.lon?.toFixed(3)}`;
 
+function renderMap(lat, lon, title) {
+  const wrap = $('#epMapWrap');
+  const frame = $('#epMapFrame');
+  if (lat == null || lon == null) {
+    wrap.hidden = true;
+    wrap.open = false;
+    frame.removeAttribute('src');
+    delete frame.dataset.src;
+    return;
+  }
+  const dLat = 0.0022;
+  const dLon = dLat / Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  const bbox = `${(lon - dLon).toFixed(6)},${(lat - dLat).toFixed(6)},${(lon + dLon).toFixed(6)},${(lat + dLat).toFixed(6)}`;
+  const url = `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&marker=${lat.toFixed(6)},${lon.toFixed(6)}`;
+  frame.dataset.src = url;
+  frame.title = `Hartă: ${title || 'Obiectiv'}`;
+  if (wrap.open) frame.src = url; else frame.removeAttribute('src');
+  $('#btnGmaps').href = `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lon.toFixed(6)}`;
+  $('#btnDirections').href = `https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(6)},${lon.toFixed(6)}&travelmode=walking`;
+  wrap.hidden = false;
+}
+$('#epMapWrap').addEventListener('toggle', (e) => {
+  const frame = $('#epMapFrame');
+  if (e.target.open && frame.dataset.src && frame.getAttribute('src') !== frame.dataset.src) {
+    frame.src = frame.dataset.src;
+  }
+});
+
 function showSaved(h) {
   $('#btnRedo').hidden = false;
   currentAbort?.abort();
@@ -447,6 +474,8 @@ function showSaved(h) {
   collapseList();
   $('#episode').hidden = false;
   $('#epTitle').textContent = h.title;
+  $('#epMapWrap').open = false;
+  renderMap(h.lat, h.lon, h.title);
   renderText(h.text); renderSources(h.sources || []);
   const d = new Date(h.date).toLocaleDateString('ro-RO', { day: 'numeric', month: 'long' });
   $('#epNote').textContent = `Episod salvat (${d}). `;
@@ -478,6 +507,8 @@ async function startEpisode(cand, { fresh = false } = {}) {
   collapseList();
   const ep = $('#episode'); ep.hidden = false;
   $('#epTitle').textContent = cand.name;
+  $('#epMapWrap').open = false;
+  renderMap(cand.lat, cand.lon, cand.name);
   $('#epText').innerHTML = '';
   renderSources([]);
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -493,10 +524,13 @@ async function startEpisode(cand, { fresh = false } = {}) {
     timer.mark('facts');
     if (!facts) facts = { title: cand.name, factsText: `OBIECTIV: ${cand.name}\nLOCALIZARE: ${[place.road, place.quarter, place.city, place.country].filter(Boolean).join(', ')}`, sources: [], polygon: null, hasArticles: false };
     $('#epTitle').textContent = facts.title;
+    renderMap(cand.lat, cand.lon, facts.title);
 
-    const light = cand.lat != null
-      ? lightReport({ lat: cand.lat, lon: cand.lon, user: !cand.area && !isRemote(cand) ? ctx.pos : null, polygon: facts.polygon })
-      : 'Nu am coordonatele obiectivului; nu pot calcula lumina.';
+    const light = !wantPhoto()
+      ? ''
+      : cand.lat != null
+        ? lightReport({ lat: cand.lat, lon: cand.lon, user: !cand.area && !isRemote(cand) ? ctx.pos : null, polygon: facts.polygon })
+        : 'Nu am coordonatele obiectivului; nu pot calcula lumina.';
 
     timer.say(facts.hasArticles ? 'Scriu povestea' : 'Surse sărace pentru acest loc; caut și pe web');
     let shown = '';
