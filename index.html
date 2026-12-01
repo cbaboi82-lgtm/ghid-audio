@@ -32,6 +32,7 @@
       </button>
       <p id="status" class="status" aria-live="polite"></p>
 
+      <button id="btnList" class="link back" hidden>← Înapoi la listă</button>
       <div id="candidates" class="list" hidden></div>
 
       <details class="manual">
@@ -46,6 +47,7 @@
         <p class="eyebrow">Acum ascultați</p>
         <h2 id="epTitle"></h2>
         <p id="epNote" class="note" hidden></p>
+        <p id="epStatus" class="ep-status" aria-live="polite" hidden></p>
         <div class="player">
           <button id="btnBack" class="ctl" aria-label="Înapoi un paragraf">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 6l-7 6 7 6zM20 6l-7 6 7 6z" fill="currentColor"/></svg>
@@ -124,10 +126,15 @@
         </label>
 
         <label class="field">
+          <span>Modelul care scrie povestea</span>
+          <select id="textModel"></select>
+        </label>
+
+        <label class="field">
           <span>Profunzime</span>
           <select id="effort">
-            <option value="low">Rapid</option>
-            <option value="medium" selected>Echilibrat</option>
+            <option value="low" selected>Rapid</option>
+            <option value="medium">Echilibrat</option>
             <option value="high">Temeinic (mai lent)</option>
           </select>
         </label>

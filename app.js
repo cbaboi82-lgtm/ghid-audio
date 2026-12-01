@@ -1,6 +1,6 @@
 import { reverseGeocode, findCandidates, searchByName, gatherFacts, neighbourhoodFacts } from './lib/data.js';
 import { lightReport, compass, bearingDistance } from './lib/sun.js';
-import { generatePodcast, testKey } from './lib/claude.js';
+import { generatePodcast, testKey, TEXT_MODELS } from './lib/claude.js';
 import { Narrator } from './lib/tts.js';
 import { GEMINI_VOICES, GEMINI_MODELS } from './lib/gemini-tts.js';
 
@@ -14,7 +14,7 @@ const store = {
 
 // ---------- setări ----------
 const settings = Object.assign({
-  apiKey: '', listeners: '', interests: null, notes: '', minutes: 3, webSearch: true, effort: 'medium', voiceURI: '', rate: 1,
+  apiKey: '', listeners: '', interests: null, notes: '', minutes: 3, webSearch: true, effort: 'low', textModel: TEXT_MODELS[0].id, voiceURI: '', rate: 1,
   voiceEngine: 'device', geminiKey: '', geminiVoice: 'Charon', geminiModel: GEMINI_MODELS[0].id,
 }, store.get('settings', {}));
 const saveSettings = () => store.set('settings', settings);
@@ -37,6 +37,10 @@ function bindSettings() {
   $('#minutes').addEventListener('change', (e) => { settings.minutes = Number(e.target.value); saveSettings(); });
   $('#webSearch').addEventListener('change', (e) => { settings.webSearch = e.target.checked; saveSettings(); });
   $('#effort').addEventListener('change', (e) => { settings.effort = e.target.value; saveSettings(); });
+  const tm = $('#textModel');
+  for (const m of TEXT_MODELS) { const o = document.createElement('option'); o.value = m.id; o.textContent = m.label; tm.append(o); }
+  tm.value = settings.textModel;
+  tm.addEventListener('change', () => { settings.textModel = tm.value; saveSettings(); });
   $('#rate').addEventListener('input', (e) => {
     settings.rate = Number(e.target.value); narrator.setRate(settings.rate);
     $('#rateVal').textContent = settings.rate.toFixed(2); saveSettings();
@@ -144,7 +148,41 @@ function getPosition() {
 }
 
 // ---------- interfață ----------
-const setStatus = (t, err = false) => { const s = $('#status'); s.textContent = t; s.className = 'status' + (err ? ' error' : ''); };
+let statusTarget = '#status';
+const setStatus = (t, err = false) => {
+  const s = $(statusTarget);
+  s.textContent = t;
+  s.className = (statusTarget === '#status' ? 'status' : 'ep-status') + (err ? ' error' : '');
+  s.hidden = !t;
+};
+
+// Cronometru pe episod: arată secundele și măsoară fiecare pas.
+const timer = {
+  t0: 0, marks: {}, iv: null, label: '',
+  start() { this.t0 = performance.now(); this.marks = {}; this.label = ''; clearInterval(this.iv); this.iv = setInterval(() => this.tick(), 1000); },
+  mark(name) { if (!(name in this.marks)) this.marks[name] = (performance.now() - this.t0) / 1000; },
+  say(label) { this.label = label; this.tick(); },
+  tick() { if (this.label) setStatus(`${this.label} · ${Math.round((performance.now() - this.t0) / 1000)} s`); },
+  stop() { clearInterval(this.iv); this.iv = null; this.label = ''; },
+  summary() {
+    const f = (x) => (x == null ? '–' : `${Math.round(x)} s`);
+    const m = this.marks;
+    return `informații ${f(m.facts)} · primul text ${f(m.firstText)} · text complet ${f(m.text)} · prima voce ${f(m.voice)}`;
+  },
+};
+
+function showList() {
+  $('#candidates').hidden = false;
+  $('.manual').hidden = false;
+  $('#btnList').hidden = true;
+  $('#candidates').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function collapseList() {
+  $('#status').textContent = '';
+  if ($('#candidates').children.length) $('#btnList').hidden = false;
+  $('#candidates').hidden = true;
+  $('.manual').hidden = true;
+}
 
 function friendlyError(e) {
   const st = e?.status;
@@ -226,7 +264,10 @@ function renderCandidates(list, { showArea = true } = {}) {
 async function onWhere() {
   if (!settings.apiKey) { switchView('settings'); $('#keyStatus').textContent = 'Pune întâi cheia API aici.'; return; }
   const btn = $('#btnWhere'); btn.disabled = true;
+  statusTarget = '#status';
   $('#candidates').hidden = true;
+  $('#btnList').hidden = true;
+  $('.manual').hidden = false;
   try {
     setStatus('Aflu unde ești…');
     const pos = await getPosition();
@@ -237,6 +278,7 @@ async function onWhere() {
     const where = [place.road, place.quarter || place.district, place.city].filter(Boolean).join(', ');
     setStatus(list.length ? `${where ? where + ' — ' : ''}alege ce vrei să asculți:` : 'N-am găsit obiective cu nume în jur. Poți asculta despre zonă:');
     renderCandidates(list);
+    prefetchFacts(list.slice(0, 2));
   } catch (e) {
     setStatus(friendlyError(e), true);
   } finally {
@@ -248,6 +290,8 @@ async function onManualSearch(ev) {
   ev.preventDefault();
   const q = $('#manualInput').value.trim();
   if (!q) return;
+  statusTarget = '#status';
+  $('#btnList').hidden = true;
   setStatus('Caut…');
   try {
     if (!ctx) {
@@ -262,7 +306,35 @@ async function onManualSearch(ev) {
     }
     setStatus(list.length ? 'Rezultate:' : 'Nimic găsit. Încearcă alt nume (sau în engleză).');
     renderCandidates(list, { showArea: false });
+    prefetchFacts(list.slice(0, 1));
   } catch (e) { setStatus(friendlyError(e), true); }
+}
+
+// ---------- preîncărcare ----------
+// Cât timp alegi din listă, informațiile pentru primele locuri se adună deja în fundal.
+const factsCache = new Map();
+const isRemote = (cand) => !ctx || cand.distance == null || cand.distance > 1500;
+async function placeFor(cand) {
+  if (!isRemote(cand) || cand.lat == null) return ctx?.place || {};
+  return reverseGeocode(cand.lat, cand.lon);
+}
+function factsFor(cand) {
+  const key = episodeKey(cand);
+  if (!factsCache.has(key)) {
+    const p = (async () => {
+      const place = await placeFor(cand);
+      const facts = cand.area
+        ? await neighbourhoodFacts(cand.lat, cand.lon, place)
+        : await gatherFacts(cand, place, { onProgress: (t) => factsCache.get(key)?.progress?.(t) });
+      return { place, facts };
+    })();
+    p.catch(() => factsCache.delete(key));
+    factsCache.set(key, p);
+  }
+  return factsCache.get(key);
+}
+function prefetchFacts(list) {
+  for (const c of list) if (c.lat != null && !store.get('history', []).some((h) => h.key === episodeKey(c))) factsFor(c);
 }
 
 // ---------- episod ----------
@@ -289,7 +361,7 @@ function renderSources(sources) {
 function updatePlayer() {
   $('#btnPlay').innerHTML = narrator.playing ? ICON.pause : ICON.play;
   const { idx, total } = narrator.progress;
-  $('#progress').textContent = total ? `${Math.min(idx + 1, total)} / ${total}${narrator.finished ? '' : '…'}` : '';
+  $('#progress').textContent = narrator.loadingAudio && narrator.playing ? 'pregătesc vocea…' : total ? `${Math.min(idx + 1, total)} / ${total}${narrator.finished ? '' : '…'}` : '';
   if (narrator.playing) keepAwake(); else releaseAwake();
 }
 narrator.onChange = updatePlayer;
@@ -305,6 +377,9 @@ const episodeKey = (cand) => cand.area
 function showSaved(h) {
   $('#btnRedo').hidden = false;
   currentAbort?.abort();
+  timer.stop();
+  statusTarget = '#epStatus';
+  collapseList();
   $('#episode').hidden = false;
   $('#epTitle').textContent = h.title;
   renderText(h.text); renderSources(h.sources || []);
@@ -313,7 +388,7 @@ function showSaved(h) {
   $('#epNote').hidden = false;
   applyVoice();
   narrator.load(h.text); narrator.play();
-  $('#episode').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 let lastCand = null;
@@ -322,7 +397,7 @@ async function startEpisode(cand, { fresh = false } = {}) {
   const key = episodeKey(cand);
   if (!fresh) {
     const saved = store.get('history', []).find((h) => h.key === key);
-    if (saved) { showSaved(saved); setStatus('Din memorie — fără cost. Apasă „Scrie din nou” pentru o variantă nouă.'); return; }
+    if (saved) { showSaved(saved); setStatus('Din memorie, fără să mai aștepți. Pentru o variantă nouă apasă „Scrie din nou”.'); return; }
   }
   $('#epNote').hidden = true;
   $('#btnRedo').hidden = true;
@@ -331,33 +406,37 @@ async function startEpisode(cand, { fresh = false } = {}) {
   const signal = currentAbort.signal;
   narrator.reset();
   applyVoice();
-  narrator.play(); // în urma atingerii: deblochează vocea; va porni la prima propoziție
+  narrator.onFirstSound = () => timer.mark('voice');
+  narrator.play(); // în urma atingerii: deblochează vocea; pornește la primul paragraf
+  statusTarget = '#epStatus';
+  collapseList();
   const ep = $('#episode'); ep.hidden = false;
   $('#epTitle').textContent = cand.name;
   $('#epText').innerHTML = '';
   renderSources([]);
-  ep.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  timer.start();
 
   try {
-    const place = ctx?.place || await reverseGeocode(cand.lat, cand.lon);
-    setStatus('Adun informații din Wikipedia și OpenStreetMap…');
-    let facts;
-    try {
-      facts = cand.area ? await neighbourhoodFacts(cand.lat, cand.lon, place) : await gatherFacts(cand, place, { onProgress: (t) => setStatus(t) });
-    } catch {
-      facts = null;
-    }
+    timer.say('Adun informații din Wikipedia și OpenStreetMap');
+    const job = factsFor(cand);
+    job.progress = (t) => timer.say(t.replace(/…$/, ''));
+    let place = ctx?.place || {}, facts = null;
+    try { ({ place, facts } = await job); } catch { /* continuăm fără */ }
+    if (signal.aborted) return;
+    timer.mark('facts');
     if (!facts) facts = { title: cand.name, factsText: `OBIECTIV: ${cand.name}\nLOCALIZARE: ${[place.road, place.quarter, place.city, place.country].filter(Boolean).join(', ')}`, sources: [], polygon: null, hasArticles: false };
     $('#epTitle').textContent = facts.title;
 
     const light = cand.lat != null
-      ? lightReport({ lat: cand.lat, lon: cand.lon, user: !cand.area && ctx ? ctx.pos : null, polygon: facts.polygon })
+      ? lightReport({ lat: cand.lat, lon: cand.lon, user: !cand.area && !isRemote(cand) ? ctx.pos : null, polygon: facts.polygon })
       : 'Nu am coordonatele obiectivului; nu pot calcula lumina.';
 
-    setStatus(facts.hasArticles ? 'Scriu povestea…' : 'Sursele sunt sărace pentru acest loc; Claude va completa cu căutare și context general…');
+    timer.say(facts.hasArticles ? 'Scriu povestea' : 'Surse sărace pentru acest loc; caut și pe web');
     let shown = '';
     const res = await generatePodcast({
       apiKey: settings.apiKey,
+      model: settings.textModel,
       factsText: facts.factsText,
       lightText: light,
       interests: interestsText(),
@@ -366,24 +445,33 @@ async function startEpisode(cand, { fresh = false } = {}) {
       webSearch: settings.webSearch,
       effort: settings.effort,
       signal,
-      onStatus: (s) => setStatus(s),
+      onStatus: (t) => timer.say(t.replace(/…$/, '')),
       onText: (delta, full) => {
+        timer.mark('firstText');
         narrator.push(delta);
         if (full.length - shown.length > 60 || /\n\n$/.test(full)) { shown = full; renderText(full); }
       },
     });
+    timer.mark('text');
     narrator.end();
     renderText(res.text);
     const sources = [...facts.sources, ...res.webSources];
     renderSources(sources);
-    setStatus('Gata. Ascultare plăcută!');
     $('#btnRedo').hidden = false;
 
     const hist = store.get('history', []);
     const kept = hist.filter((h) => h.key !== key);
     kept.unshift({ key, id: Date.now(), date: new Date().toISOString(), title: facts.title, text: res.text, sources, lat: cand.lat, lon: cand.lon });
     store.set('history', kept.slice(0, 150));
+
+    // Raportul de timp rămâne afișat, ca să vedem unde se pierde timpul.
+    const total = Math.round((performance.now() - timer.t0) / 1000);
+    timer.stop();
+    const report = () => setStatus(`Gata în ${total} s — ${timer.summary()}`);
+    report();
+    if (timer.marks.voice == null) narrator.onFirstSound = () => { timer.mark('voice'); report(); };
   } catch (e) {
+    timer.stop();
     narrator.end();
     if (signal.aborted) return;
     setStatus(friendlyError(e), true);
@@ -409,7 +497,7 @@ function renderHistory() {
       lastCand = null;
       showSaved(h);
       $('#btnRedo').hidden = true;
-      setStatus('Din istoric.');
+      setStatus('Din istoric — reascultarea textului e gratuită.');
     });
     box.append(b);
   }
@@ -430,6 +518,7 @@ $('#manualForm').addEventListener('submit', onManualSearch);
 $('#btnPlay').addEventListener('click', () => (narrator.playing ? narrator.pause() : narrator.play()));
 $('#btnStop').addEventListener('click', () => { narrator.pause(); narrator.idx = 0; updatePlayer(); });
 $('#btnBack').addEventListener('click', () => narrator.back());
+$('#btnList').addEventListener('click', showList);
 $('#btnRedo').addEventListener('click', () => { if (lastCand) startEpisode(lastCand, { fresh: true }); });
 
 bindSettings();
