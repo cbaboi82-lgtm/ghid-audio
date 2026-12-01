@@ -135,10 +135,38 @@
 
       <div class="panel">
         <label class="field">
-          <span>Vocea</span>
-          <select id="voice"></select>
-          <small id="voiceHint"></small>
+          <span>Vocea ghidului</span>
+          <select id="voiceEngine">
+            <option value="device">Vocea telefonului (gratuită)</option>
+            <option value="gemini">Gemini (naturală, cu cheie Google)</option>
+          </select>
         </label>
+
+        <div id="geminiBox" hidden>
+          <label class="field">
+            <span>Cheia API Gemini</span>
+            <input id="geminiKey" type="password" placeholder="AIza…" autocomplete="off">
+            <small>O obții de la aistudio.google.com → Get API key. Rămâne doar pe telefon.</small>
+          </label>
+          <label class="field">
+            <span>Vocea Gemini</span>
+            <select id="geminiVoice"></select>
+          </label>
+          <label class="field">
+            <span>Model</span>
+            <select id="geminiModel"></select>
+          </label>
+          <small class="hint">Dacă Gemini nu răspunde, aplicația trece singură pe vocea telefonului.</small>
+        </div>
+
+        <div id="deviceBox">
+          <label class="field">
+            <span>Vocea telefonului</span>
+            <select id="voice"></select>
+            <small id="voiceHint"></small>
+          </label>
+        </div>
+
         <button id="btnTestVoice" class="secondary">Ascultă vocea</button>
 
         <label class="field">

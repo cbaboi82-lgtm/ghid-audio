@@ -26,5 +26,7 @@ Cheia API, setările și istoricul rămân doar pe telefon (localStorage).
 - `lib/data.js` – OpenStreetMap, Wikipedia, Wikidata
 - `lib/sun.js` – poziția soarelui și analiza fațadelor
 - `lib/claude.js` – generarea textului (Claude API, streaming)
-- `lib/tts.js` – citirea cu voce
+- `lib/tts.js` – citirea cu voce (telefon sau Gemini, cu rezervă automată)
+- `lib/gemini-tts.js` – vocea naturală Gemini TTS
+- `lib/google-genai.js` – biblioteca oficială Google (v3.4.0) împachetată pentru browser
 - `lib/anthropic-sdk.js` – SDK-ul oficial Anthropic (v1.10.0) împachetat pentru browser

@@ -2,6 +2,7 @@ import { reverseGeocode, findCandidates, searchByName, gatherFacts, neighbourhoo
 import { lightReport, compass, bearingDistance } from './lib/sun.js';
 import { generatePodcast, testKey } from './lib/claude.js';
 import { Narrator } from './lib/tts.js';
+import { GEMINI_VOICES, GEMINI_MODELS } from './lib/gemini-tts.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -14,6 +15,7 @@ const store = {
 // ---------- setări ----------
 const settings = Object.assign({
   apiKey: '', listeners: '', interests: null, notes: '', minutes: 3, webSearch: true, effort: 'medium', voiceURI: '', rate: 1,
+  voiceEngine: 'device', geminiKey: '', geminiVoice: 'Charon', geminiModel: GEMINI_MODELS[0].id,
 }, store.get('settings', {}));
 const saveSettings = () => store.set('settings', settings);
 
@@ -36,7 +38,7 @@ function bindSettings() {
   $('#webSearch').addEventListener('change', (e) => { settings.webSearch = e.target.checked; saveSettings(); });
   $('#effort').addEventListener('change', (e) => { settings.effort = e.target.value; saveSettings(); });
   $('#rate').addEventListener('input', (e) => {
-    settings.rate = Number(e.target.value); narrator.rate = settings.rate;
+    settings.rate = Number(e.target.value); narrator.setRate(settings.rate);
     $('#rateVal').textContent = settings.rate.toFixed(2); saveSettings();
   });
   boxes.forEach((b) => b.addEventListener('change', () => {
@@ -50,7 +52,8 @@ function bindSettings() {
     catch (e) { s.className = 'status error'; s.textContent = '❌ ' + friendlyError(e); }
   });
   $('#btnTestVoice').addEventListener('click', () => {
-    narrator.load(`Bună${settings.listeners ? ', ' + settings.listeners : ''}! Eu sunt ghidul vostru. Așa sună vocea mea.`);
+    applyVoice();
+    narrator.load(`Bună${settings.listeners ? ', ' + settings.listeners : ''}! Eu sunt ghidul vostru de călătorie. Așa sună vocea mea când vă povestesc despre locurile prin care treceți.`);
     narrator.play();
   });
 }
@@ -63,6 +66,30 @@ const interestsText = () => {
 // ---------- voce ----------
 const narrator = new Narrator();
 narrator.rate = settings.rate;
+narrator.onNotice = (t) => setStatus(t, true);
+
+/** Aplică alegerile de voce din Setări (înainte de fiecare episod). */
+function applyVoice() {
+  narrator.engine = settings.voiceEngine === 'gemini' && settings.geminiKey ? 'gemini' : 'device';
+  narrator.gemini = { apiKey: settings.geminiKey, voice: settings.geminiVoice, model: settings.geminiModel };
+  narrator.setRate(settings.rate);
+}
+
+function bindGemini() {
+  const engine = $('#voiceEngine'), key = $('#geminiKey'), voice = $('#geminiVoice'), model = $('#geminiModel');
+  for (const v of GEMINI_VOICES) { const o = document.createElement('option'); o.value = v.id; o.textContent = v.label; voice.append(o); }
+  for (const m of GEMINI_MODELS) { const o = document.createElement('option'); o.value = m.id; o.textContent = m.label; model.append(o); }
+  engine.value = settings.voiceEngine; key.value = settings.geminiKey; voice.value = settings.geminiVoice; model.value = settings.geminiModel;
+  const show = () => {
+    $('#geminiBox').hidden = engine.value !== 'gemini';
+    $('#deviceBox').hidden = engine.value === 'gemini';
+  };
+  show();
+  engine.addEventListener('change', () => { settings.voiceEngine = engine.value; saveSettings(); show(); });
+  key.addEventListener('change', () => { settings.geminiKey = key.value.trim(); saveSettings(); });
+  voice.addEventListener('change', () => { settings.geminiVoice = voice.value; saveSettings(); });
+  model.addEventListener('change', () => { settings.geminiModel = model.value; saveSettings(); });
+}
 
 async function setupVoices() {
   const all = await Narrator.voices();
@@ -284,6 +311,7 @@ function showSaved(h) {
   const d = new Date(h.date).toLocaleDateString('ro-RO', { day: 'numeric', month: 'long' });
   $('#epNote').textContent = `Episod salvat (${d}). `;
   $('#epNote').hidden = false;
+  applyVoice();
   narrator.load(h.text); narrator.play();
   $('#episode').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -302,6 +330,7 @@ async function startEpisode(cand, { fresh = false } = {}) {
   currentAbort = new AbortController();
   const signal = currentAbort.signal;
   narrator.reset();
+  applyVoice();
   narrator.play(); // în urma atingerii: deblochează vocea; va porni la prima propoziție
   const ep = $('#episode'); ep.hidden = false;
   $('#epTitle').textContent = cand.name;
@@ -405,6 +434,7 @@ $('#btnRedo').addEventListener('click', () => { if (lastCand) startEpisode(lastC
 
 bindSettings();
 setupVoices();
+bindGemini();
 startCompass();
 if (!settings.apiKey) setStatus('Bun venit! Pune întâi cheia API în ⚙️ Setări.');
 
