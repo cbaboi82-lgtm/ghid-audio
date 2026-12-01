@@ -1,0 +1,366 @@
+import { reverseGeocode, findCandidates, searchByName, gatherFacts, neighbourhoodFacts } from './lib/data.js';
+import { lightReport, compass, bearingDistance } from './lib/sun.js';
+import { generatePodcast, testKey } from './lib/claude.js';
+import { Narrator } from './lib/tts.js';
+
+const $ = (s) => document.querySelector(s);
+
+// ---------- stocare locală (sigură) ----------
+const store = {
+  get(k, def) { try { const v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); } catch { return def; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* plin sau blocat */ } },
+};
+
+// ---------- setări ----------
+const settings = Object.assign({
+  apiKey: '', listeners: '', interests: null, notes: '', minutes: 3, webSearch: true, effort: 'medium', voiceURI: '', rate: 1,
+}, store.get('settings', {}));
+const saveSettings = () => store.set('settings', settings);
+
+function bindSettings() {
+  $('#apiKey').value = settings.apiKey;
+  $('#interestNotes').value = settings.notes;
+  $('#listeners').value = settings.listeners;
+  $('#minutes').value = String(settings.minutes);
+  $('#webSearch').checked = settings.webSearch;
+  $('#effort').value = settings.effort;
+  $('#rate').value = settings.rate;
+  $('#rateVal').textContent = Number(settings.rate).toFixed(2);
+  const boxes = document.querySelectorAll('input[name=interest]');
+  if (settings.interests) boxes.forEach((b) => { b.checked = settings.interests.includes(b.value); });
+
+  $('#apiKey').addEventListener('change', (e) => { settings.apiKey = e.target.value.trim(); saveSettings(); });
+  $('#listeners').addEventListener('change', (e) => { settings.listeners = e.target.value.trim(); saveSettings(); });
+  $('#interestNotes').addEventListener('change', (e) => { settings.notes = e.target.value; saveSettings(); });
+  $('#minutes').addEventListener('change', (e) => { settings.minutes = Number(e.target.value); saveSettings(); });
+  $('#webSearch').addEventListener('change', (e) => { settings.webSearch = e.target.checked; saveSettings(); });
+  $('#effort').addEventListener('change', (e) => { settings.effort = e.target.value; saveSettings(); });
+  $('#rate').addEventListener('input', (e) => {
+    settings.rate = Number(e.target.value); narrator.rate = settings.rate;
+    $('#rateVal').textContent = settings.rate.toFixed(2); saveSettings();
+  });
+  boxes.forEach((b) => b.addEventListener('change', () => {
+    settings.interests = [...boxes].filter((x) => x.checked).map((x) => x.value); saveSettings();
+  }));
+
+  $('#btnTestKey').addEventListener('click', async () => {
+    settings.apiKey = $('#apiKey').value.trim(); saveSettings();
+    const s = $('#keyStatus'); s.className = 'status'; s.textContent = 'Verific…';
+    try { await testKey(settings.apiKey); s.textContent = '✅ Cheia funcționează.'; }
+    catch (e) { s.className = 'status error'; s.textContent = '❌ ' + friendlyError(e); }
+  });
+  $('#btnTestVoice').addEventListener('click', () => {
+    narrator.load(`Bună${settings.listeners ? ', ' + settings.listeners : ''}! Eu sunt ghidul vostru. Așa sună vocea mea.`);
+    narrator.play();
+  });
+}
+
+const interestsText = () => {
+  const list = settings.interests || [...document.querySelectorAll('input[name=interest]:checked')].map((x) => x.value);
+  return list.map((x) => '- ' + x).join('\n') + (settings.notes ? `\nNote: ${settings.notes}` : '');
+};
+
+// ---------- voce ----------
+const narrator = new Narrator();
+narrator.rate = settings.rate;
+
+async function setupVoices() {
+  const all = await Narrator.voices();
+  const ro = all.filter((v) => v.lang?.toLowerCase().startsWith('ro'));
+  const sel = $('#voice');
+  const list = ro.length ? ro : all;
+  sel.innerHTML = '';
+  for (const v of list) {
+    const o = document.createElement('option');
+    o.value = v.voiceURI; o.textContent = `${v.name} (${v.lang})`;
+    sel.append(o);
+  }
+  $('#voiceHint').textContent = ro.length
+    ? ''
+    : 'Nu am găsit voce românească. Pe Android: Setări → Sistem → Limbi → Ieșire text-în-vorbire → Google → instalează „Română”.';
+  const chosen = list.find((v) => v.voiceURI === settings.voiceURI) || ro[0] || null;
+  if (chosen) sel.value = chosen.voiceURI;
+  narrator.voice = chosen;
+  sel.addEventListener('change', () => {
+    settings.voiceURI = sel.value; saveSettings();
+    narrator.voice = list.find((v) => v.voiceURI === sel.value) || null;
+  });
+}
+
+// ---------- busolă ----------
+let heading = null;
+function startCompass() {
+  const handler = (e) => {
+    let h = null;
+    if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;
+    else if (e.absolute && e.alpha != null) h = 360 - e.alpha;
+    if (h == null) return;
+    // corecție pentru orientarea ecranului
+    h = (h + (screen.orientation?.angle || 0)) % 360;
+    heading = h;
+    const b = $('#compassBadge'); b.hidden = false; b.textContent = `🧭 ${compass(h)}`;
+  };
+  if ('ondeviceorientationabsolute' in window) window.addEventListener('deviceorientationabsolute', handler);
+  else window.addEventListener('deviceorientation', handler);
+}
+
+// ---------- locație ----------
+function getPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('Telefonul nu oferă localizare.'));
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lon: p.coords.longitude, accuracy: p.coords.accuracy }),
+      (e) => reject(new Error(e.code === 1 ? 'Nu am permisiunea de localizare. Activeaz-o din setările browserului.' : 'Nu am putut afla locația. Încearcă din nou în aer liber.')),
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 5000 },
+    );
+  });
+}
+
+// ---------- interfață ----------
+const setStatus = (t, err = false) => { const s = $('#status'); s.textContent = t; s.className = 'status' + (err ? ' error' : ''); };
+
+function friendlyError(e) {
+  const st = e?.status;
+  if (st === 401) return 'Cheia API nu e validă. Verific-o în Setări.';
+  if (st === 403) return 'Cheia nu are acces la acest model.';
+  if (st === 429) return 'Prea multe cereri deodată. Mai încearcă peste un minut.';
+  if (st === 529 || st >= 500) return 'Serviciul Claude e suprasolicitat momentan. Încearcă din nou.';
+  if (e?.name === 'AbortError') return 'Oprit.';
+  if (/credit|billing/i.test(e?.message || '')) return 'Contul API nu are credit. Adaugă credit în console.anthropic.com.';
+  return e?.message || String(e);
+}
+
+let ctx = null; // { pos, place }
+let currentAbort = null;
+
+const ARROWS = ['⬆️', '↗️', '➡️', '↘️', '⬇️', '↙️', '⬅️', '↖️'];
+function relArrow(bearing) {
+  const rel = heading == null ? bearing : (bearing - heading + 360) % 360;
+  return ARROWS[Math.round(rel / 45) % 8];
+}
+
+function renderCandidates(list, { showArea = true } = {}) {
+  const box = $('#candidates');
+  box.innerHTML = '';
+  box.hidden = false;
+  const make = (c, i) => {
+    const b = document.createElement('button');
+    b.className = 'card';
+    const arrow = document.createElement('span'); arrow.className = 'arrow';
+    arrow.textContent = c.bearing != null ? relArrow(c.bearing) : '📖';
+    const body = document.createElement('span'); body.className = 'body';
+    const name = document.createElement('div'); name.className = 'name'; name.textContent = c.name;
+    if (c.qid || c.wikiTitles || c.wiki) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = 'Wikipedia'; name.append(t); }
+    const meta = document.createElement('div'); meta.className = 'meta';
+    const bits = [];
+    if (c.distance != null) bits.push(`${Math.round(c.distance)} m spre ${compass(c.bearing)}`);
+    const kind = c.osm?.tags?.historic || c.osm?.tags?.tourism || c.osm?.tags?.amenity || (c.osm?.tags?.building && c.osm.tags.building !== 'yes' ? c.osm.tags.building : '');
+    if (kind) bits.push(kind.replace(/_/g, ' '));
+    meta.textContent = bits.join(' · ');
+    body.append(name, meta);
+    b.append(arrow, body);
+    b.addEventListener('click', () => startEpisode(c));
+    b.hidden = i >= 4;
+    return b;
+  };
+  list.forEach((c, i) => box.append(make(c, i)));
+  if (list.length > 4) {
+    const more = document.createElement('button');
+    more.className = 'more'; more.textContent = `Arată încă ${list.length - 4}`;
+    more.addEventListener('click', () => { box.querySelectorAll('.card[hidden]').forEach((x) => { x.hidden = false; }); more.remove(); });
+    box.append(more);
+  }
+  if (showArea && ctx) {
+    const a = document.createElement('button');
+    a.className = 'card area';
+    const arrow = document.createElement('span'); arrow.className = 'arrow'; arrow.textContent = '🏘';
+    const body = document.createElement('span'); body.className = 'body';
+    const name = document.createElement('div'); name.className = 'name';
+    name.textContent = 'Despre zona ' + (ctx.place.quarter || ctx.place.district || ctx.place.city || 'aceasta');
+    const meta = document.createElement('div'); meta.className = 'meta'; meta.textContent = 'cartierul, istoria lui și ce e prin jur';
+    body.append(name, meta); a.append(arrow, body);
+    a.addEventListener('click', () => startEpisode({ area: true, name: name.textContent, lat: ctx.pos.lat, lon: ctx.pos.lon }));
+    box.append(a);
+  }
+}
+
+async function onWhere() {
+  if (!settings.apiKey) { switchView('settings'); $('#keyStatus').textContent = 'Pune întâi cheia API aici.'; return; }
+  const btn = $('#btnWhere'); btn.disabled = true;
+  $('#candidates').hidden = true;
+  try {
+    setStatus('Aflu unde ești…');
+    const pos = await getPosition();
+    setStatus(`Locație găsită (precizie ~${Math.round(pos.accuracy)} m). Caut ce e în jur…`);
+    const place = await reverseGeocode(pos.lat, pos.lon);
+    ctx = { pos, place };
+    const list = await findCandidates(pos.lat, pos.lon, heading, place);
+    const where = [place.road, place.quarter || place.district, place.city].filter(Boolean).join(', ');
+    setStatus(list.length ? `${where ? where + ' — ' : ''}alege ce vrei să asculți:` : 'N-am găsit obiective cu nume în jur. Poți asculta despre zonă:');
+    renderCandidates(list);
+  } catch (e) {
+    setStatus(friendlyError(e), true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function onManualSearch(ev) {
+  ev.preventDefault();
+  const q = $('#manualInput').value.trim();
+  if (!q) return;
+  setStatus('Caut…');
+  try {
+    if (!ctx) {
+      try { const pos = await getPosition(); ctx = { pos, place: await reverseGeocode(pos.lat, pos.lon) }; }
+      catch { ctx = null; }
+    }
+    const list = await searchByName(q, ['ro', 'en']);
+    if (ctx) for (const c of list) {
+      if (c.lat == null) continue;
+      const bd = bearingDistance(ctx.pos.lat, ctx.pos.lon, c.lat, c.lon);
+      if (bd.distance < 50000) { c.distance = bd.distance; c.bearing = bd.bearing; }
+    }
+    setStatus(list.length ? 'Rezultate:' : 'Nimic găsit. Încearcă alt nume (sau în engleză).');
+    renderCandidates(list, { showArea: false });
+  } catch (e) { setStatus(friendlyError(e), true); }
+}
+
+// ---------- episod ----------
+function renderText(text) {
+  const box = $('#epText');
+  box.innerHTML = '';
+  for (const para of text.split(/\n\s*\n/)) {
+    if (!para.trim()) continue;
+    const p = document.createElement('p'); p.textContent = para.trim(); box.append(p);
+  }
+}
+
+function renderSources(sources) {
+  const ul = $('#epSources'); ul.innerHTML = '';
+  for (const s of sources) {
+    if (!s.url?.startsWith('https://')) continue;
+    const li = document.createElement('li'); const a = document.createElement('a');
+    a.href = s.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = s.title || s.url;
+    li.append(a); ul.append(li);
+  }
+  $('#epSourcesWrap').hidden = !ul.children.length;
+}
+
+function updatePlayer() {
+  $('#btnPlay').textContent = narrator.playing ? '⏸' : '▶️';
+  const { idx, total } = narrator.progress;
+  $('#progress').textContent = total ? `${Math.min(idx + 1, total)} / ${total}${narrator.finished ? '' : '…'}` : '';
+  if (narrator.playing) keepAwake(); else releaseAwake();
+}
+narrator.onChange = updatePlayer;
+
+let wakeLock = null;
+async function keepAwake() { try { if (!wakeLock && navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch { /* opțional */ } }
+function releaseAwake() { try { wakeLock?.release(); } catch { /* */ } wakeLock = null; }
+
+async function startEpisode(cand) {
+  currentAbort?.abort();
+  currentAbort = new AbortController();
+  const signal = currentAbort.signal;
+  narrator.reset();
+  narrator.play(); // în urma atingerii: deblochează vocea; va porni la prima propoziție
+  const ep = $('#episode'); ep.hidden = false;
+  $('#epTitle').textContent = cand.name;
+  $('#epText').innerHTML = '';
+  renderSources([]);
+  ep.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+  try {
+    const place = ctx?.place || await reverseGeocode(cand.lat, cand.lon);
+    setStatus('Adun informații din Wikipedia și OpenStreetMap…');
+    const facts = cand.area ? await neighbourhoodFacts(cand.lat, cand.lon, place) : await gatherFacts(cand, place);
+    $('#epTitle').textContent = facts.title;
+
+    const light = cand.lat != null
+      ? lightReport({ lat: cand.lat, lon: cand.lon, user: !cand.area && ctx ? ctx.pos : null, polygon: facts.polygon })
+      : 'Nu am coordonatele obiectivului; nu pot calcula lumina.';
+
+    setStatus(facts.hasArticles ? 'Scriu povestea…' : 'Sursele sunt sărace pentru acest loc; Claude va completa cu căutare și context general…');
+    let shown = '';
+    const res = await generatePodcast({
+      apiKey: settings.apiKey,
+      factsText: facts.factsText,
+      lightText: light,
+      interests: interestsText(),
+      listeners: settings.listeners,
+      minutes: settings.minutes,
+      webSearch: settings.webSearch,
+      effort: settings.effort,
+      signal,
+      onStatus: (s) => setStatus(s),
+      onText: (delta, full) => {
+        narrator.push(delta);
+        if (full.length - shown.length > 60 || /\n\n$/.test(full)) { shown = full; renderText(full); }
+      },
+    });
+    narrator.end();
+    renderText(res.text);
+    const sources = [...facts.sources, ...res.webSources];
+    renderSources(sources);
+    setStatus('Gata. Ascultare plăcută!');
+
+    const hist = store.get('history', []);
+    hist.unshift({ id: Date.now(), date: new Date().toISOString(), title: facts.title, text: res.text, sources, lat: cand.lat, lon: cand.lon });
+    store.set('history', hist.slice(0, 150));
+  } catch (e) {
+    narrator.end();
+    if (signal.aborted) return;
+    setStatus(friendlyError(e), true);
+  }
+}
+
+// ---------- istoric ----------
+function renderHistory() {
+  const box = $('#historyList'); box.innerHTML = '';
+  const hist = store.get('history', []);
+  if (!hist.length) { box.textContent = 'Încă nimic. Apasă „Ce e aici?” într-un loc interesant.'; return; }
+  for (const h of hist) {
+    const b = document.createElement('button'); b.className = 'card';
+    const arrow = document.createElement('span'); arrow.className = 'arrow'; arrow.textContent = '🎧';
+    const body = document.createElement('span'); body.className = 'body';
+    const n = document.createElement('div'); n.className = 'name'; n.textContent = h.title;
+    const m = document.createElement('div'); m.className = 'meta';
+    m.textContent = new Date(h.date).toLocaleString('ro-RO', { dateStyle: 'medium', timeStyle: 'short' });
+    body.append(n, m); b.append(arrow, body);
+    b.addEventListener('click', () => {
+      currentAbort?.abort();
+      switchView('home');
+      $('#candidates').hidden = true;
+      $('#episode').hidden = false;
+      $('#epTitle').textContent = h.title;
+      renderText(h.text); renderSources(h.sources || []);
+      narrator.load(h.text); narrator.play();
+      setStatus('Din istoric.');
+    });
+    box.append(b);
+  }
+}
+
+// ---------- navigare ----------
+function switchView(name) {
+  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
+  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+  if (name === 'history') renderHistory();
+  window.scrollTo(0, 0);
+}
+
+// ---------- pornire ----------
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
+$('#btnWhere').addEventListener('click', onWhere);
+$('#manualForm').addEventListener('submit', onManualSearch);
+$('#btnPlay').addEventListener('click', () => (narrator.playing ? narrator.pause() : narrator.play()));
+$('#btnStop').addEventListener('click', () => { narrator.pause(); narrator.idx = 0; updatePlayer(); });
+$('#btnBack').addEventListener('click', () => narrator.back());
+
+bindSettings();
+setupVoices();
+startCompass();
+if (!settings.apiKey) setStatus('Bun venit! Pune întâi cheia API în ⚙️ Setări.');
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

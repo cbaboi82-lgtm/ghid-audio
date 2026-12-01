@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Ghid Audio</title>
+  <meta name="description" content="Mini-podcasturi despre locul în care te afli: arhitectură, istorie, oameni și sfaturi foto după poziția soarelui.">
+  <meta name="theme-color" content="#1d1a16">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Ghid Audio</h1>
+    <span id="compassBadge" class="badge" hidden>🧭 —</span>
+  </header>
+
+  <main>
+    <!-- ACASĂ -->
+    <section id="view-home" class="view active">
+      <button id="btnWhere" class="big">
+        <span class="big-icon">📍</span>
+        <span>Ce e aici?</span>
+      </button>
+      <p id="status" class="status" aria-live="polite"></p>
+
+      <div id="candidates" class="list" hidden></div>
+
+      <details class="manual">
+        <summary>Caută după nume</summary>
+        <form id="manualForm" class="row">
+          <input id="manualInput" type="search" placeholder="ex. Kinkaku-ji, Ateneul Român" autocomplete="off">
+          <button type="submit">Caută</button>
+        </form>
+      </details>
+
+      <article id="episode" class="episode" hidden>
+        <h2 id="epTitle"></h2>
+        <div class="player">
+          <button id="btnBack" class="ctl" aria-label="Înapoi">⏪</button>
+          <button id="btnPlay" class="ctl main" aria-label="Redă / pauză">▶️</button>
+          <button id="btnStop" class="ctl" aria-label="Oprește">⏹</button>
+          <span id="progress" class="progress"></span>
+        </div>
+        <div id="epText" class="ep-text"></div>
+        <details id="epSourcesWrap" class="sources">
+          <summary>Surse</summary>
+          <ul id="epSources"></ul>
+        </details>
+      </article>
+    </section>
+
+    <!-- ISTORIC -->
+    <section id="view-history" class="view">
+      <h2>Episoade ascultate</h2>
+      <p class="hint">Se păstrează doar pe acest telefon.</p>
+      <div id="historyList" class="list"></div>
+    </section>
+
+    <!-- SETĂRI -->
+    <section id="view-settings" class="view">
+      <h2>Setări</h2>
+
+      <label class="field">
+        <span>Cheia API Anthropic</span>
+        <input id="apiKey" type="password" placeholder="sk-ant-…" autocomplete="off">
+        <small>Rămâne doar pe telefonul acesta. O obții de la console.anthropic.com → API Keys.</small>
+      </label>
+      <button id="btnTestKey" class="secondary">Verifică cheia</button>
+      <p id="keyStatus" class="status"></p>
+
+      <label class="field">
+        <span>Cum vă numiți (opțional)</span>
+        <input id="listeners" type="text" placeholder="ex. Maria și Ion" autocomplete="off">
+        <small>Ghidul vă poate spune pe nume. Rămâne doar pe telefon.</small>
+      </label>
+
+      <fieldset class="field">
+        <legend>Ce vă interesează</legend>
+        <label><input type="checkbox" name="interest" value="arhitectură și detalii structurale (sistem constructiv, materiale, stil)" checked> Arhitectură și structură</label>
+        <label><input type="checkbox" name="interest" value="istorie" checked> Istorie</label>
+        <label><input type="checkbox" name="interest" value="personalități legate de loc" checked> Personalități</label>
+        <label><input type="checkbox" name="interest" value="întâmplări, anecdote și legende (marcate ca atare)" checked> Întâmplări și legende</label>
+        <label><input type="checkbox" name="interest" value="fotografie: unghiuri și lumină după poziția soarelui" checked> Fotografie și lumină</label>
+        <label><input type="checkbox" name="interest" value="viața de zi cu zi și obiceiurile locale"> Viața locală și obiceiuri</label>
+        <label class="field">
+          <span>Alte preferințe (opțional)</span>
+          <textarea id="interestNotes" rows="2" placeholder="ex. unul dintre noi e inginer și vrea detalii tehnice"></textarea>
+        </label>
+      </fieldset>
+
+      <label class="field">
+        <span>Durata episodului</span>
+        <select id="minutes">
+          <option value="2">~2 minute</option>
+          <option value="3" selected>~3 minute</option>
+          <option value="5">~5 minute</option>
+        </select>
+      </label>
+
+      <label class="field check">
+        <input id="webSearch" type="checkbox" checked>
+        <span>Caută și pe web (mai complet, ceva mai lent și mai scump)</span>
+      </label>
+
+      <label class="field">
+        <span>Profunzime</span>
+        <select id="effort">
+          <option value="low">Rapid</option>
+          <option value="medium" selected>Echilibrat</option>
+          <option value="high">Temeinic (mai lent)</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span>Vocea</span>
+        <select id="voice"></select>
+        <small id="voiceHint"></small>
+      </label>
+      <button id="btnTestVoice" class="secondary">Ascultă vocea</button>
+
+      <label class="field">
+        <span>Viteza vorbirii: <b id="rateVal">1.0</b></span>
+        <input id="rate" type="range" min="0.7" max="1.4" step="0.05" value="1">
+      </label>
+    </section>
+  </main>
+
+  <nav class="tabs">
+    <button data-view="home" class="active">📍<span>Aici</span></button>
+    <button data-view="history">🕮<span>Istoric</span></button>
+    <button data-view="settings">⚙️<span>Setări</span></button>
+  </nav>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
