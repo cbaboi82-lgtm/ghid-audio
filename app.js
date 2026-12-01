@@ -22,6 +22,10 @@ const settings = Object.assign({
   voiceEngine: 'device', geminiKey: '', geminiVoice: 'Charon', geminiModel: GEMINI_MODELS[0].id,
 }, store.get('settings', {}));
 const saveSettings = () => store.set('settings', settings);
+if (!GEMINI_TEXT_MODELS.some((m) => m.id === settings.geminiTextModel)) {
+  settings.geminiTextModel = GEMINI_TEXT_MODELS[0].id;
+  saveSettings();
+}
 const activeApiKey = () => (settings.provider === 'gemini' ? settings.geminiKey : settings.apiKey);
 const activeKeyStatusEl = () => (settings.provider === 'gemini' ? $('#geminiKeyStatus') : $('#keyStatus'));
 

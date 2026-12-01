@@ -1,6 +1,6 @@
 // Păstrează aplicația în cache ca să se deschidă și cu semnal slab.
 // Cererile către Wikipedia, OpenStreetMap, Claude și Gemini merg mereu direct pe rețea.
-const VERSION = 'ghid-v5';
+const VERSION = 'ghid-v6';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'lib/data.js', 'lib/sun.js', 'lib/claude.js', 'lib/gemini.js', 'lib/tts.js', 'lib/anthropic-sdk.js', 'lib/gemini-tts.js', 'lib/google-genai.js',
   'icons/icon-192.png', 'icons/icon-512.png'];
