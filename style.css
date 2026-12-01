@@ -57,6 +57,17 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .big svg { width: 34px; height: 34px; flex: none; }
 .big:active { transform: scale(.98); background: var(--accent-2); }
 .big:disabled { opacity: .65; }
+.photo-btn {
+  width: 100%; margin-top: 10px; padding: 13px 16px;
+  border: 1px solid var(--accent); border-radius: 16px;
+  background: var(--card); color: var(--accent);
+  font-weight: 600; font-size: 16px;
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  box-shadow: var(--shadow);
+}
+.photo-btn svg { width: 22px; height: 22px; flex: none; }
+.photo-btn:active { background: var(--accent-soft); }
+.photo-btn:disabled { opacity: .65; }
 
 .status { color: var(--muted); min-height: 1.5em; margin: 12px 2px; font-size: 15px; }
 .status.error { color: var(--danger); }

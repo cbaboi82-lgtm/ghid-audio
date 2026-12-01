@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
   <header class="top">
@@ -30,6 +30,11 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="currentColor"/><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
         <span>Ce e aici?</span>
       </button>
+      <button id="btnPhoto" class="photo-btn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-2h6l2 2h3a2 2 0 012 2v9a2 2 0 01-2 2H4a2 2 0 01-2-2V9a2 2 0 012-2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+        <span>Recunoaște dintr-o poză</span>
+      </button>
+      <input id="photoInput" type="file" accept="image/*" hidden>
       <p id="status" class="status" aria-live="polite"></p>
 
       <button id="btnList" class="link back" hidden>← Înapoi la listă</button>
@@ -209,7 +214,7 @@
           <input id="rate" type="range" min="0.7" max="1.4" step="0.05" value="1">
         </label>
       </div>
-      <p class="hint">Versiune: v8</p>
+      <p class="hint">Versiune: v9</p>
     </section>
   </main>
 
@@ -228,6 +233,6 @@
     </button>
   </nav>
 
-  <script type="module" src="app.js?v=8"></script>
+  <script type="module" src="app.js?v=9"></script>
 </body>
 </html>

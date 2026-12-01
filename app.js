@@ -1,7 +1,7 @@
 import { reverseGeocode, findCandidates, searchByName, gatherFacts, neighbourhoodFacts } from './lib/data.js';
 import { lightReport, compass, bearingDistance } from './lib/sun.js';
-import { generatePodcast as generateClaude, testKey as testClaudeKey, TEXT_MODELS as CLAUDE_MODELS } from './lib/claude.js?v=8';
-import { generatePodcast as generateGemini, testKey as testGeminiKey, TEXT_MODELS as GEMINI_TEXT_MODELS } from './lib/gemini.js?v=8';
+import { generatePodcast as generateClaude, identifyPhoto as identifyClaudePhoto, testKey as testClaudeKey, TEXT_MODELS as CLAUDE_MODELS } from './lib/claude.js?v=9';
+import { generatePodcast as generateGemini, identifyPhoto as identifyGeminiPhoto, testKey as testGeminiKey, TEXT_MODELS as GEMINI_TEXT_MODELS } from './lib/gemini.js?v=9';
 import { Narrator } from './lib/tts.js';
 import { GEMINI_VOICES, GEMINI_MODELS, geminiErrorText } from './lib/gemini-tts.js';
 
@@ -374,6 +374,102 @@ async function onManualSearch(ev) {
   } catch (e) { setStatus(friendlyError(e), true); }
 }
 
+/** Redimensionează poza în browser la max 1024px JPEG, ca să fie rapidă pe date mobile. */
+function preparePhoto(file, maxDim = 1024) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      resolve({ mimeType: 'image/jpeg', base64: dataUrl.split(',')[1] });
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Nu am putut citi fotografia.')); };
+    img.src = url;
+  });
+}
+
+async function onPhotoSelected(ev) {
+  const file = ev.target.files?.[0];
+  ev.target.value = '';
+  if (!file) return;
+  if (!activeApiKey()) { switchView('settings'); activeKeyStatusEl().textContent = 'Pune întâi cheia API aici.'; return; }
+
+  const btn = $('#btnPhoto');
+  btn.disabled = true;
+  statusTarget = '#status';
+  $('#btnList').hidden = true;
+  try {
+    setStatus('Pregătesc fotografia…');
+    const photo = await preparePhoto(file);
+    if (!ctx) {
+      try {
+        const pos = await Promise.race([
+          getPosition(),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 4000)),
+        ]);
+        ctx = { pos, place: await reverseGeocode(pos.lat, pos.lon) };
+      } catch { /* continuăm fără GPS */ }
+    }
+    const placeHint = ctx?.place
+      ? [ctx.place.road, ctx.place.quarter || ctx.place.district, ctx.place.city, ctx.place.country].filter(Boolean).join(', ')
+      : '';
+
+    setStatus('Recunosc clădirea din fotografie…');
+    const useGeminiProvider = settings.provider === 'gemini';
+    const identify = useGeminiProvider ? identifyGeminiPhoto : identifyClaudePhoto;
+    const info = await identify({
+      apiKey: activeApiKey(),
+      model: useGeminiProvider ? settings.geminiTextModel : settings.textModel,
+      base64: photo.base64,
+      mimeType: photo.mimeType,
+      placeHint,
+      webSearch: settings.webSearch,
+    });
+    const photoData = { ...photo, visualNotes: info.visualNotes };
+
+    let chosen = null;
+    if (info.identified && info.searchQuery) {
+      setStatus(`Am recunoscut: ${info.name}. Caut detalii…`);
+      try {
+        const list = await searchByName(info.searchQuery, ['ro', 'en']);
+        if (ctx) {
+          for (const c of list) {
+            if (c.lat == null) continue;
+            const bd = bearingDistance(ctx.pos.lat, ctx.pos.lon, c.lat, c.lon);
+            if (bd.distance < 50000) { c.distance = bd.distance; c.bearing = bd.bearing; }
+          }
+          list.sort((a, b) => (a.distance ?? 1e9) - (b.distance ?? 1e9));
+        }
+        if (list.length) {
+          chosen = { ...list[0], photo: photoData };
+          if (list.length > 1) renderCandidates(list.map((c) => ({ ...c, photo: photoData })), { showArea: false });
+        }
+      } catch { /* continuăm fără rezultate Wikipedia */ }
+    }
+
+    if (!chosen) {
+      chosen = {
+        name: info.name || 'Clădire fotografiată',
+        lat: ctx?.pos?.lat ?? null,
+        lon: ctx?.pos?.lon ?? null,
+        photo: photoData,
+      };
+    }
+    await startEpisode(chosen, { fresh: true });
+  } catch (e) {
+    setStatus(friendlyError(e), true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ---------- preîncărcare ----------
 // Cât timp alegi din listă, informațiile pentru primele locuri se adună deja în fundal.
 const factsCache = new Map();
@@ -541,6 +637,7 @@ async function startEpisode(cand, { fresh = false } = {}) {
       model: useGeminiProvider ? settings.geminiTextModel : settings.textModel,
       factsText: facts.factsText,
       lightText: light,
+      photo: cand.photo || null,
       interests: interestsText(),
       listeners: settings.listeners,
       minutes: settings.minutes,
@@ -616,6 +713,11 @@ function switchView(name) {
 // ---------- pornire ----------
 document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
 $('#btnWhere').addEventListener('click', onWhere);
+$('#btnPhoto').addEventListener('click', () => {
+  if (!activeApiKey()) { switchView('settings'); activeKeyStatusEl().textContent = 'Pune întâi cheia API aici.'; return; }
+  $('#photoInput').click();
+});
+$('#photoInput').addEventListener('change', onPhotoSelected);
 $('#manualForm').addEventListener('submit', onManualSearch);
 $('#btnPlay').addEventListener('click', () => (narrator.playing ? narrator.pause() : narrator.play()));
 $('#btnStop').addEventListener('click', () => { narrator.pause(); narrator.idx = 0; updatePlayer(); });

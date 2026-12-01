@@ -1,8 +1,8 @@
 // Păstrează aplicația în cache ca să se deschidă și cu semnal slab.
 // Cererile către Wikipedia, OpenStreetMap, Claude și Gemini merg mereu direct pe rețea.
-const VERSION = 'ghid-v8';
-const SHELL = ['./', 'index.html', 'style.css?v=8', 'app.js?v=8', 'manifest.webmanifest',
-  'lib/data.js', 'lib/sun.js', 'lib/claude.js?v=8', 'lib/gemini.js?v=8', 'lib/tts.js', 'lib/anthropic-sdk.js', 'lib/gemini-tts.js', 'lib/google-genai.js',
+const VERSION = 'ghid-v9';
+const SHELL = ['./', 'index.html', 'style.css?v=9', 'app.js?v=9', 'manifest.webmanifest',
+  'lib/data.js', 'lib/sun.js', 'lib/claude.js?v=9', 'lib/gemini.js?v=9', 'lib/tts.js', 'lib/anthropic-sdk.js', 'lib/gemini-tts.js', 'lib/google-genai.js',
   'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
