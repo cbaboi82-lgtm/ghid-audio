@@ -1,8 +1,9 @@
 import { reverseGeocode, findCandidates, searchByName, gatherFacts, neighbourhoodFacts } from './lib/data.js';
 import { lightReport, compass, bearingDistance } from './lib/sun.js';
-import { generatePodcast, testKey, TEXT_MODELS } from './lib/claude.js';
+import { generatePodcast as generateClaude, testKey as testClaudeKey, TEXT_MODELS as CLAUDE_MODELS } from './lib/claude.js';
+import { generatePodcast as generateGemini, testKey as testGeminiKey, TEXT_MODELS as GEMINI_TEXT_MODELS } from './lib/gemini.js';
 import { Narrator } from './lib/tts.js';
-import { GEMINI_VOICES, GEMINI_MODELS } from './lib/gemini-tts.js';
+import { GEMINI_VOICES, GEMINI_MODELS, geminiErrorText } from './lib/gemini-tts.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -14,13 +15,50 @@ const store = {
 
 // ---------- setări ----------
 const settings = Object.assign({
-  apiKey: '', listeners: '', interests: null, notes: '', minutes: 3, webSearch: true, effort: 'low', textModel: TEXT_MODELS[0].id, voiceURI: '', rate: 1,
+  provider: 'claude',
+  apiKey: '', listeners: '', interests: null, notes: '', minutes: 3, webSearch: true, effort: 'low',
+  textModel: CLAUDE_MODELS[0].id, geminiTextModel: GEMINI_TEXT_MODELS[0].id,
+  voiceURI: '', rate: 1,
   voiceEngine: 'device', geminiKey: '', geminiVoice: 'Charon', geminiModel: GEMINI_MODELS[0].id,
 }, store.get('settings', {}));
 const saveSettings = () => store.set('settings', settings);
+const activeApiKey = () => (settings.provider === 'gemini' ? settings.geminiKey : settings.apiKey);
+const activeKeyStatusEl = () => (settings.provider === 'gemini' ? $('#geminiKeyStatus') : $('#keyStatus'));
+
+function syncGeminiKey(val) {
+  settings.geminiKey = val.trim();
+  if ($('#geminiApiKey').value !== settings.geminiKey) $('#geminiApiKey').value = settings.geminiKey;
+  if ($('#geminiKey').value !== settings.geminiKey) $('#geminiKey').value = settings.geminiKey;
+  saveSettings();
+}
+
+function populateTextModels() {
+  const tm = $('#textModel');
+  const isGemini = settings.provider === 'gemini';
+  const models = isGemini ? GEMINI_TEXT_MODELS : CLAUDE_MODELS;
+  tm.innerHTML = '';
+  for (const m of models) { const o = document.createElement('option'); o.value = m.id; o.textContent = m.label; tm.append(o); }
+  const current = isGemini ? settings.geminiTextModel : settings.textModel;
+  tm.value = models.some((m) => m.id === current) ? current : models[0].id;
+}
+
+function updateVoiceBoxes() {
+  const isGemini = settings.voiceEngine === 'gemini';
+  $('#geminiBox').hidden = !isGemini;
+  $('#deviceBox').hidden = isGemini;
+}
+
+function updateProviderUI() {
+  const isGemini = settings.provider === 'gemini';
+  $('#claudeKeyBox').hidden = isGemini;
+  $('#geminiKeyBox').hidden = !isGemini;
+  populateTextModels();
+}
 
 function bindSettings() {
+  $('#provider').value = settings.provider;
   $('#apiKey').value = settings.apiKey;
+  $('#geminiApiKey').value = settings.geminiKey;
   $('#interestNotes').value = settings.notes;
   $('#listeners').value = settings.listeners;
   $('#minutes').value = String(settings.minutes);
@@ -31,16 +69,31 @@ function bindSettings() {
   const boxes = document.querySelectorAll('input[name=interest]');
   if (settings.interests) boxes.forEach((b) => { b.checked = settings.interests.includes(b.value); });
 
+  updateProviderUI();
+  $('#provider').addEventListener('change', (e) => {
+    settings.provider = e.target.value;
+    if (settings.provider === 'gemini' && settings.voiceEngine !== 'gemini') {
+      settings.voiceEngine = 'gemini';
+      $('#voiceEngine').value = 'gemini';
+      updateVoiceBoxes();
+    }
+    saveSettings();
+    updateProviderUI();
+  });
+
   $('#apiKey').addEventListener('change', (e) => { settings.apiKey = e.target.value.trim(); saveSettings(); });
+  $('#geminiApiKey').addEventListener('change', (e) => syncGeminiKey(e.target.value));
   $('#listeners').addEventListener('change', (e) => { settings.listeners = e.target.value.trim(); saveSettings(); });
   $('#interestNotes').addEventListener('change', (e) => { settings.notes = e.target.value; saveSettings(); });
   $('#minutes').addEventListener('change', (e) => { settings.minutes = Number(e.target.value); saveSettings(); });
   $('#webSearch').addEventListener('change', (e) => { settings.webSearch = e.target.checked; saveSettings(); });
   $('#effort').addEventListener('change', (e) => { settings.effort = e.target.value; saveSettings(); });
   const tm = $('#textModel');
-  for (const m of TEXT_MODELS) { const o = document.createElement('option'); o.value = m.id; o.textContent = m.label; tm.append(o); }
-  tm.value = settings.textModel;
-  tm.addEventListener('change', () => { settings.textModel = tm.value; saveSettings(); });
+  tm.addEventListener('change', () => {
+    if (settings.provider === 'gemini') settings.geminiTextModel = tm.value;
+    else settings.textModel = tm.value;
+    saveSettings();
+  });
   $('#rate').addEventListener('input', (e) => {
     settings.rate = Number(e.target.value); narrator.setRate(settings.rate);
     $('#rateVal').textContent = settings.rate.toFixed(2); saveSettings();
@@ -52,8 +105,14 @@ function bindSettings() {
   $('#btnTestKey').addEventListener('click', async () => {
     settings.apiKey = $('#apiKey').value.trim(); saveSettings();
     const s = $('#keyStatus'); s.className = 'status'; s.textContent = 'Verific…';
-    try { await testKey(settings.apiKey); s.textContent = '✅ Cheia funcționează.'; }
+    try { await testClaudeKey(settings.apiKey); s.textContent = '✅ Cheia funcționează.'; }
     catch (e) { s.className = 'status error'; s.textContent = '❌ ' + friendlyError(e); }
+  });
+  $('#btnTestGeminiKey').addEventListener('click', async () => {
+    syncGeminiKey($('#geminiApiKey').value);
+    const s = $('#geminiKeyStatus'); s.className = 'status'; s.textContent = 'Verific…';
+    try { await testGeminiKey(settings.geminiKey); s.textContent = '✅ Cheia funcționează.'; }
+    catch (e) { s.className = 'status error'; s.textContent = '❌ ' + friendlyError(e, 'gemini'); }
   });
   $('#btnTestVoice').addEventListener('click', () => {
     applyVoice();
@@ -84,13 +143,9 @@ function bindGemini() {
   for (const v of GEMINI_VOICES) { const o = document.createElement('option'); o.value = v.id; o.textContent = v.label; voice.append(o); }
   for (const m of GEMINI_MODELS) { const o = document.createElement('option'); o.value = m.id; o.textContent = m.label; model.append(o); }
   engine.value = settings.voiceEngine; key.value = settings.geminiKey; voice.value = settings.geminiVoice; model.value = settings.geminiModel;
-  const show = () => {
-    $('#geminiBox').hidden = engine.value !== 'gemini';
-    $('#deviceBox').hidden = engine.value === 'gemini';
-  };
-  show();
-  engine.addEventListener('change', () => { settings.voiceEngine = engine.value; saveSettings(); show(); });
-  key.addEventListener('change', () => { settings.geminiKey = key.value.trim(); saveSettings(); });
+  updateVoiceBoxes();
+  engine.addEventListener('change', () => { settings.voiceEngine = engine.value; saveSettings(); updateVoiceBoxes(); });
+  key.addEventListener('change', () => syncGeminiKey(key.value));
   voice.addEventListener('change', () => { settings.geminiVoice = voice.value; saveSettings(); });
   model.addEventListener('change', () => { settings.geminiModel = model.value; saveSettings(); });
 }
@@ -184,13 +239,19 @@ function collapseList() {
   $('.manual').hidden = true;
 }
 
-function friendlyError(e) {
+function friendlyError(e, provider = settings.provider) {
+  if (e?.name === 'AbortError') return 'Oprit.';
+  if (provider === 'gemini') {
+    const st = e?.status ?? e?.statusCode ?? e?.code;
+    if (st >= 500) return 'Serviciul Gemini e suprasolicitat momentan. Încearcă din nou.';
+    const msg = geminiErrorText(e);
+    return msg.charAt(0).toUpperCase() + msg.slice(1);
+  }
   const st = e?.status;
   if (st === 401) return 'Cheia API nu e validă. Verific-o în Setări.';
   if (st === 403) return 'Cheia nu are acces la acest model.';
   if (st === 429) return 'Prea multe cereri deodată. Mai încearcă peste un minut.';
   if (st === 529 || st >= 500) return 'Serviciul Claude e suprasolicitat momentan. Încearcă din nou.';
-  if (e?.name === 'AbortError') return 'Oprit.';
   if (/credit|billing/i.test(e?.message || '')) return 'Contul API nu are credit. Adaugă credit în console.anthropic.com.';
   return e?.message || String(e);
 }
@@ -262,7 +323,7 @@ function renderCandidates(list, { showArea = true } = {}) {
 }
 
 async function onWhere() {
-  if (!settings.apiKey) { switchView('settings'); $('#keyStatus').textContent = 'Pune întâi cheia API aici.'; return; }
+  if (!activeApiKey()) { switchView('settings'); activeKeyStatusEl().textContent = 'Pune întâi cheia API aici.'; return; }
   const btn = $('#btnWhere'); btn.disabled = true;
   statusTarget = '#status';
   $('#candidates').hidden = true;
@@ -399,6 +460,7 @@ async function startEpisode(cand, { fresh = false } = {}) {
     const saved = store.get('history', []).find((h) => h.key === key);
     if (saved) { showSaved(saved); setStatus('Din memorie, fără să mai aștepți. Pentru o variantă nouă apasă „Scrie din nou”.'); return; }
   }
+  if (!activeApiKey()) { switchView('settings'); activeKeyStatusEl().textContent = 'Pune întâi cheia API aici.'; return; }
   $('#epNote').hidden = true;
   $('#btnRedo').hidden = true;
   currentAbort?.abort();
@@ -434,9 +496,11 @@ async function startEpisode(cand, { fresh = false } = {}) {
 
     timer.say(facts.hasArticles ? 'Scriu povestea' : 'Surse sărace pentru acest loc; caut și pe web');
     let shown = '';
-    const res = await generatePodcast({
-      apiKey: settings.apiKey,
-      model: settings.textModel,
+    const useGeminiProvider = settings.provider === 'gemini';
+    const generate = useGeminiProvider ? generateGemini : generateClaude;
+    const res = await generate({
+      apiKey: activeApiKey(),
+      model: useGeminiProvider ? settings.geminiTextModel : settings.textModel,
       factsText: facts.factsText,
       lightText: light,
       interests: interestsText(),
@@ -525,6 +589,6 @@ bindSettings();
 setupVoices();
 bindGemini();
 startCompass();
-if (!settings.apiKey) setStatus('Bun venit! Pune întâi cheia API în ⚙️ Setări.');
+if (!activeApiKey()) setStatus('Bun venit! Pune întâi cheia API în ⚙️ Setări.');
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

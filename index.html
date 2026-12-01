@@ -80,12 +80,32 @@
 
       <div class="panel">
         <label class="field">
-          <span>Cheia API Anthropic</span>
-          <input id="apiKey" type="password" placeholder="sk-ant-…" autocomplete="off">
-          <small>Rămâne doar pe telefonul acesta. O obții de la console.anthropic.com → API Keys.</small>
+          <span>Furnizor AI</span>
+          <select id="provider">
+            <option value="claude">Claude (Anthropic)</option>
+            <option value="gemini">Gemini (Google AI Studio)</option>
+          </select>
         </label>
-        <button id="btnTestKey" class="secondary">Verifică cheia</button>
-        <p id="keyStatus" class="status"></p>
+
+        <div id="claudeKeyBox">
+          <label class="field">
+            <span>Cheia API Anthropic</span>
+            <input id="apiKey" type="password" placeholder="sk-ant-…" autocomplete="off">
+            <small>Rămâne doar pe telefonul acesta. O obții de la console.anthropic.com → API Keys.</small>
+          </label>
+          <button id="btnTestKey" class="secondary">Verifică cheia</button>
+          <p id="keyStatus" class="status"></p>
+        </div>
+
+        <div id="geminiKeyBox" hidden>
+          <label class="field">
+            <span>Cheia API Google AI Studio (Gemini)</span>
+            <input id="geminiApiKey" type="password" placeholder="AIza…" autocomplete="off">
+            <small>Rămâne doar pe telefonul acesta. O obții de la aistudio.google.com → Get API key. Sincronizată automat cu vocea Gemini.</small>
+          </label>
+          <button id="btnTestGeminiKey" class="secondary">Verifică cheia</button>
+          <p id="geminiKeyStatus" class="status"></p>
+        </div>
       </div>
 
       <div class="panel">
