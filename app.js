@@ -1,7 +1,7 @@
 import { reverseGeocode, findCandidates, searchByName, gatherFacts, neighbourhoodFacts } from './lib/data.js';
 import { lightReport, compass, bearingDistance } from './lib/sun.js';
 import { generatePodcast as generateClaude, testKey as testClaudeKey, TEXT_MODELS as CLAUDE_MODELS } from './lib/claude.js';
-import { generatePodcast as generateGemini, testKey as testGeminiKey, TEXT_MODELS as GEMINI_TEXT_MODELS } from './lib/gemini.js';
+import { generatePodcast as generateGemini, testKey as testGeminiKey, TEXT_MODELS as GEMINI_TEXT_MODELS } from './lib/gemini.js?v=7';
 import { Narrator } from './lib/tts.js';
 import { GEMINI_VOICES, GEMINI_MODELS, geminiErrorText } from './lib/gemini-tts.js';
 

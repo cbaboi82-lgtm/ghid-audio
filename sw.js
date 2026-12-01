@@ -1,8 +1,8 @@
 // Păstrează aplicația în cache ca să se deschidă și cu semnal slab.
 // Cererile către Wikipedia, OpenStreetMap, Claude și Gemini merg mereu direct pe rețea.
-const VERSION = 'ghid-v6';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
-  'lib/data.js', 'lib/sun.js', 'lib/claude.js', 'lib/gemini.js', 'lib/tts.js', 'lib/anthropic-sdk.js', 'lib/gemini-tts.js', 'lib/google-genai.js',
+const VERSION = 'ghid-v7';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js?v=7', 'manifest.webmanifest',
+  'lib/data.js', 'lib/sun.js', 'lib/claude.js', 'lib/gemini.js?v=7', 'lib/tts.js', 'lib/anthropic-sdk.js', 'lib/gemini-tts.js', 'lib/google-genai.js',
   'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -14,9 +14,9 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
-  // rețeaua întâi (ca să primești actualizările), cache-ul dacă nu e semnal
+  // rețeaua întâi cu revalidare (ca să primești actualizările imediat), cache-ul dacă nu e semnal
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then((r) => { const copy = r.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); return r; })
       .catch(() => caches.match(e.request).then((r) => r || caches.match('index.html'))),
   );
