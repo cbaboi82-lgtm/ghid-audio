@@ -98,7 +98,7 @@ function startCompass() {
     // corecție pentru orientarea ecranului
     h = (h + (screen.orientation?.angle || 0)) % 360;
     heading = h;
-    const b = $('#compassBadge'); b.hidden = false; b.textContent = `🧭 ${compass(h)}`;
+    const b = $('#compassBadge'); b.hidden = false; b.textContent = `Busolă: ${compass(h)}`;
   };
   if ('ondeviceorientationabsolute' in window) window.addEventListener('deviceorientationabsolute', handler);
   else window.addEventListener('deviceorientation', handler);
@@ -133,11 +133,24 @@ function friendlyError(e) {
 let ctx = null; // { pos, place }
 let currentAbort = null;
 
-const ARROWS = ['⬆️', '↗️', '➡️', '↘️', '⬇️', '↙️', '⬅️', '↖️'];
-function relArrow(bearing) {
+// Pictograme (SVG proprii, nu emoji: arată la fel pe orice telefon).
+const ICON = {
+  arrow: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l6 9h-4v9h-4v-9H6z" fill="currentColor"/></svg>',
+  book: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zm0 0v16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
+  area: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V10l5-4 5 4v11M13 21V8l4-3 4 3v13M2 21h20M6 14h4M6 17h4M16 12h2M16 15h2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>',
+  headphones: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v-3a8 8 0 0116 0v3M4 15h3v5H5a1 1 0 01-1-1zm16 0h-3v5h2a1 1 0 001-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
+};
+function arrowIcon(bearing) {
   const rel = heading == null ? bearing : (bearing - heading + 360) % 360;
-  return ARROWS[Math.round(rel / 45) % 8];
+  const el = document.createElement('span');
+  el.className = 'arrow';
+  el.innerHTML = ICON.arrow;
+  el.firstChild.style.transform = `rotate(${Math.round(rel)}deg)`;
+  return el;
 }
+function iconEl(name) { const el = document.createElement('span'); el.className = 'arrow'; el.innerHTML = ICON[name]; return el; }
 
 function renderCandidates(list, { showArea = true } = {}) {
   const box = $('#candidates');
@@ -146,8 +159,7 @@ function renderCandidates(list, { showArea = true } = {}) {
   const make = (c, i) => {
     const b = document.createElement('button');
     b.className = 'card';
-    const arrow = document.createElement('span'); arrow.className = 'arrow';
-    arrow.textContent = c.bearing != null ? relArrow(c.bearing) : '📖';
+    const arrow = c.bearing != null ? arrowIcon(c.bearing) : iconEl('book');
     const body = document.createElement('span'); body.className = 'body';
     const name = document.createElement('div'); name.className = 'name'; name.textContent = c.name;
     if (c.qid || c.wikiTitles || c.wiki) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = 'Wikipedia'; name.append(t); }
@@ -173,7 +185,7 @@ function renderCandidates(list, { showArea = true } = {}) {
   if (showArea && ctx) {
     const a = document.createElement('button');
     a.className = 'card area';
-    const arrow = document.createElement('span'); arrow.className = 'arrow'; arrow.textContent = '🏘';
+    const arrow = iconEl('area');
     const body = document.createElement('span'); body.className = 'body';
     const name = document.createElement('div'); name.className = 'name';
     name.textContent = 'Despre zona ' + (ctx.place.quarter || ctx.place.district || ctx.place.city || 'aceasta');
@@ -248,7 +260,7 @@ function renderSources(sources) {
 }
 
 function updatePlayer() {
-  $('#btnPlay').textContent = narrator.playing ? '⏸' : '▶️';
+  $('#btnPlay').innerHTML = narrator.playing ? ICON.pause : ICON.play;
   const { idx, total } = narrator.progress;
   $('#progress').textContent = total ? `${Math.min(idx + 1, total)} / ${total}${narrator.finished ? '' : '…'}` : '';
   if (narrator.playing) keepAwake(); else releaseAwake();
@@ -259,7 +271,33 @@ let wakeLock = null;
 async function keepAwake() { try { if (!wakeLock && navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch { /* opțional */ } }
 function releaseAwake() { try { wakeLock?.release(); } catch { /* */ } wakeLock = null; }
 
-async function startEpisode(cand) {
+const episodeKey = (cand) => cand.area
+  ? `area|${(ctx?.place?.quarter || ctx?.place?.district || ctx?.place?.city || cand.name).toLowerCase()}`
+  : cand.qid || `${cand.name.toLowerCase()}|${cand.lat?.toFixed(3)},${cand.lon?.toFixed(3)}`;
+
+function showSaved(h) {
+  $('#btnRedo').hidden = false;
+  currentAbort?.abort();
+  $('#episode').hidden = false;
+  $('#epTitle').textContent = h.title;
+  renderText(h.text); renderSources(h.sources || []);
+  const d = new Date(h.date).toLocaleDateString('ro-RO', { day: 'numeric', month: 'long' });
+  $('#epNote').textContent = `Episod salvat (${d}). `;
+  $('#epNote').hidden = false;
+  narrator.load(h.text); narrator.play();
+  $('#episode').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+let lastCand = null;
+async function startEpisode(cand, { fresh = false } = {}) {
+  lastCand = cand;
+  const key = episodeKey(cand);
+  if (!fresh) {
+    const saved = store.get('history', []).find((h) => h.key === key);
+    if (saved) { showSaved(saved); setStatus('Din memorie — fără cost. Apasă „Scrie din nou” pentru o variantă nouă.'); return; }
+  }
+  $('#epNote').hidden = true;
+  $('#btnRedo').hidden = true;
   currentAbort?.abort();
   currentAbort = new AbortController();
   const signal = currentAbort.signal;
@@ -274,7 +312,13 @@ async function startEpisode(cand) {
   try {
     const place = ctx?.place || await reverseGeocode(cand.lat, cand.lon);
     setStatus('Adun informații din Wikipedia și OpenStreetMap…');
-    const facts = cand.area ? await neighbourhoodFacts(cand.lat, cand.lon, place) : await gatherFacts(cand, place);
+    let facts;
+    try {
+      facts = cand.area ? await neighbourhoodFacts(cand.lat, cand.lon, place) : await gatherFacts(cand, place, { onProgress: (t) => setStatus(t) });
+    } catch {
+      facts = null;
+    }
+    if (!facts) facts = { title: cand.name, factsText: `OBIECTIV: ${cand.name}\nLOCALIZARE: ${[place.road, place.quarter, place.city, place.country].filter(Boolean).join(', ')}`, sources: [], polygon: null, hasArticles: false };
     $('#epTitle').textContent = facts.title;
 
     const light = cand.lat != null
@@ -304,10 +348,12 @@ async function startEpisode(cand) {
     const sources = [...facts.sources, ...res.webSources];
     renderSources(sources);
     setStatus('Gata. Ascultare plăcută!');
+    $('#btnRedo').hidden = false;
 
     const hist = store.get('history', []);
-    hist.unshift({ id: Date.now(), date: new Date().toISOString(), title: facts.title, text: res.text, sources, lat: cand.lat, lon: cand.lon });
-    store.set('history', hist.slice(0, 150));
+    const kept = hist.filter((h) => h.key !== key);
+    kept.unshift({ key, id: Date.now(), date: new Date().toISOString(), title: facts.title, text: res.text, sources, lat: cand.lat, lon: cand.lon });
+    store.set('history', kept.slice(0, 150));
   } catch (e) {
     narrator.end();
     if (signal.aborted) return;
@@ -322,20 +368,18 @@ function renderHistory() {
   if (!hist.length) { box.textContent = 'Încă nimic. Apasă „Ce e aici?” într-un loc interesant.'; return; }
   for (const h of hist) {
     const b = document.createElement('button'); b.className = 'card';
-    const arrow = document.createElement('span'); arrow.className = 'arrow'; arrow.textContent = '🎧';
+    const arrow = iconEl('headphones');
     const body = document.createElement('span'); body.className = 'body';
     const n = document.createElement('div'); n.className = 'name'; n.textContent = h.title;
     const m = document.createElement('div'); m.className = 'meta';
     m.textContent = new Date(h.date).toLocaleString('ro-RO', { dateStyle: 'medium', timeStyle: 'short' });
     body.append(n, m); b.append(arrow, body);
     b.addEventListener('click', () => {
-      currentAbort?.abort();
       switchView('home');
       $('#candidates').hidden = true;
-      $('#episode').hidden = false;
-      $('#epTitle').textContent = h.title;
-      renderText(h.text); renderSources(h.sources || []);
-      narrator.load(h.text); narrator.play();
+      lastCand = null;
+      showSaved(h);
+      $('#btnRedo').hidden = true;
       setStatus('Din istoric.');
     });
     box.append(b);
@@ -357,6 +401,7 @@ $('#manualForm').addEventListener('submit', onManualSearch);
 $('#btnPlay').addEventListener('click', () => (narrator.playing ? narrator.pause() : narrator.play()));
 $('#btnStop').addEventListener('click', () => { narrator.pause(); narrator.idx = 0; updatePlayer(); });
 $('#btnBack').addEventListener('click', () => narrator.back());
+$('#btnRedo').addEventListener('click', () => { if (lastCand) startEpisode(lastCand, { fresh: true }); });
 
 bindSettings();
 setupVoices();
